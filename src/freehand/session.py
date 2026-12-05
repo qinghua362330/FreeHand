@@ -633,13 +633,21 @@ def info(d: Path) -> dict[str, Any]:
     return data
 
 
+def _transcript_items(d: Path) -> list[dict[str, Any]]:
+    """The transcript's items, the way the runtime takes an edited transcript.json: its "items" for the object
+    form, the list itself for a bare list, which the runtime adopts after an edit through /context until the next
+    save writes the object form again. Anything else, and a missing or unreadable file, has no items."""
+    try:
+        data = json.loads((d / "transcript.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+    items = data.get("items") if isinstance(data, dict) else data
+    return items if isinstance(items, list) and all(isinstance(it, dict) for it in items) else []
+
+
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
-    try:
-        items = json.loads((d / "transcript.json").read_text(encoding="utf-8"))["items"]
-    except (FileNotFoundError, ValueError, KeyError):
-        return ""
-    for it in items:
+    for it in _transcript_items(d):
         if it.get("role") == "user":
             content = it.get("content") or []
             # Chat Completions keeps a message without images as a bare string, the other APIs as a list of parts
@@ -687,10 +695,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
     from freehand.runtime.agent import Agent
     if items is None:
-        try:
-            items = json.loads((d / "transcript.json").read_text(encoding="utf-8"))["items"]
-        except (FileNotFoundError, ValueError, KeyError):
-            items = []
+        items = _transcript_items(d)
     src = info(d)
     new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
                  project=project_path(src) is not None)
