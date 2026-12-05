@@ -122,6 +122,7 @@ class Stdio:
         except queue.Empty:
             raise McpError(f"no answer from the server in {timeout:g} seconds" + self.said()) from None
         if message is None:
+            self.inbox.put(None)                 # the reader puts this only once; later receives must see the end too
             try:
                 self.proc.wait(min(timeout, 0.1))
             except subprocess.TimeoutExpired:
@@ -284,17 +285,22 @@ def _socket_path(name: str, spec: dict[str, Any]) -> Path:
 
 
 def _sock_call(sock_path: Path, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
-        s.connect(str(sock_path))
-        s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
-        s.shutdown(socket.SHUT_WR)
-        chunks: list[bytes] = []
-        while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(sock_path))
+            s.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            s.shutdown(socket.SHUT_WR)
+            chunks: list[bytes] = []
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+    except TimeoutError:
+        raise McpError(f"no answer from the server in {timeout:g} seconds") from None
+    except OSError as exc:
+        raise McpError(f"could not reach the persistent MCP proxy ({exc.strerror or exc})") from None
     raw = b"".join(chunks).decode("utf-8", "replace").strip()
     if not raw:
         raise McpError("the persistent MCP proxy closed without answering")
